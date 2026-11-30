@@ -6,11 +6,34 @@ output: html_document
 ---
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
+
+# 2026-11-30 
+
+Claire is presenting about Xenium analysis at lab meeting tomorrow and we looked over her slides. 
+
+`FindClusters(object, resolution = c(1, 2, 3))` will find clusters using each of the three different resolutions and save all of them into your object, so you can compare them easily
+
+`ImageDimPlot(object, fov = c("FovA", "FovB", "FovC"))` will patchwork together each FOV into one plot
+
+Continuing to have some problems with cells showing up from skin/vagina despite subsetting for only rectum cells. Only the rectum cells are in there, but somehow they still show up. 
+
+Discussion of order of operations. There are two options: 
+
+* SCTransform by slide, then split by tissue type, then merge each tissue type together and integrate
+* Split by tissue type, merge each tissue type together, then SCTransform etc.
+
+We tested out the SCTransform first approach.
+
+We discussed
+
+* Should we do integration because each slide is kind of a batch? --> Check by coloring the UMAP by slide
+
+We will review this paper: https://pubmed.ncbi.nlm.nih.gov/40082609/
+
 # 2026-11-24 Claire messing around for lab meeting presentation
 I was able to read back in the rect object containing all of our rectal data and I could make a ImageDimPlot colored by Phase that seemed to only show the rectal data. But when I tried to show specific molecules, it did the thing where it is also seemingly showing the skin and vag tissue too.
 
 I moved on and did SCTransform for the rect object but didn't get farther, I don't think I understand what's happening after that. I tried to plot my variable features but that doesn't work for an SCT assay which is what I have after doing SCTransform.
-
 
 # 2026-11-23
 
