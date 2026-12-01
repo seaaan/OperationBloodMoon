@@ -28,29 +28,46 @@ rectB<-subset(block_b, subset = tissue == "rect")
 VlnPlot(rectB, features = c("nFeature_Xenium", "nCount_Xenium"), ncol = 2, pt.size = 0)
 ggsave(here("Xenium", "plots", "nFeature_nCount_rectB.png"))
 
-ImageDimPlot(rectB, molecules = c("ISG15", "KRT18", "ESR2", "EGR"), nmols = 1000)
+
+# group.by = NA leaves only colors for the molecules, not the phase or "seurat object" or other ident
+ImageDimPlot(rectB, fov = "BlockB", molecules = c("ISG15","KRT18", "ESR2"), group.by = NA, nmols = 1000)
+
+ImageDimPlot(rectB, fov = "BlockB", molecules = c("ISG15","KRT18", "ESR2"), group.by = "phase", nmols = 1000)
 
 ggsave(here("Xenium", "plots", "ImageDimPlot_rectB.png"))
+```
+```{r}
+
 
 rectB <- SCTransform(rectB, assay = "Xenium")
 
 rectB<-RunPCA(rectB)
 
+saveRDS(rectB, file = "/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/rectB_post_SCT_PCA.rds")
+
+#default is 20
 ElbowPlot(rectB)
 
 ElbowPlot(rectB, ndims = 30)
 
-ElbowPlot(rectB, ndims = 50)
+ElbowPlot(rectB, ndims = 50, plot_type = "variance")
+ElbowPlot(rectB, ndims = 50, plot_type = "cumulative_variance")+
+    scale_y_continuous(breaks = c(10, 20, 30, 40, 50, 60, 70, 80, 90, 100))+
+    scale_x_continuous(breaks = seq(from = 0, to = 50, by = 5))
 
+ggsave(here("Xenium", "plots", "rectB_elbow_ndims50.png"))
+
+```
+```{r}
 
 Idents(rectB)<-"phase"
-rectB<-FindNeighbors(rectB, dims = 1:25)
+rectB<-FindNeighbors(rectB, dims = 1:32)
 
 # OPTIONAL RIGHT NOW:default is Louvain algo, This is OPTIONAL at this point, you don't need to find clusters to be able to get the UMAP embeddings and make the UMAP plot
 rectB<-FindClusters(rectB)
 
 #This takes information from the graph made in FindNeighbors and gets embeddings for each cell, coordinates of where they are in UMAP space, using the first 10 PCs
-rectB<-RunUMAP(rectB, reduction = "pca", dims = 1:25)
+rectB<-RunUMAP(rectB, reduction = "pca", dims = 1:32)
 
 Idents(rectB)<-"phase"
 
@@ -59,15 +76,26 @@ rectB$plot_group <- "all_cells"
 DimPlot(rectB, reduction = "umap", group.by = "plot_group",
         cols = "grey")
 
-DimPlot(rectB, reduction = "umap", group.by = "phase", cols = c("orange", "blue"))
+DimPlot(rectB, reduction = "umap", group.by = "phase", cols = c("orange", "blue"), alpha = 0.2)
 
 ggsave(here("Xenium", "plots", "DimPlot_UMAP_rectB.png"))
+```
 
-FeaturePlot(rectB, c("KRT18", "ESR2", "ISG15"))
+```{r}
+FeaturePlot(rectB, features = c("KRT18", "ESR2", "ISG15"))
 
 DotPlot(rectB, c( "ESR2", "ISG15"))
 
 
 
 rectB<-FindClusters(rectB, resolution = c(0.1, 0.25, .5, 1, 1.5, 2), algorithm = 1)
+
+saveRDS(rectB, file = "/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/rectB_post_clustering.rds")
+
+# Set the active identity 
+Idents(rectB) <- 'SCT_snn_res.0.1'
+DimPlot(object = rectB, reduction = "umap")
+
+Idents(rectB) <- 'SCT_snn_res.2'
+DimPlot(object = rectB, reduction = "umap")
 ```
