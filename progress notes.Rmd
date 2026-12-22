@@ -7,6 +7,53 @@ output: html_document
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
 
+# 2026-12-08 
+
+Hyak is sick
+
+SCTransform vs. NormalizeData
+
+* How to decide whether to use SCTransform or NormalizeData for Xenium analysis?
+    + Option 1: Compare them both. What is the decisive outcome? 
+    + Option 2: Seurat seems to favor SCTransform and uses it for Xenium
+    + Option 3: SCTransform seems to be out-of-favor with Prlic lab, perhaps just use NormalizeData
+    + 10X says both SCTransform and NormalizeData can be used
+    
+Should we normalize data at slide level or at tissue level?
+
+* 10X says: https://kb.10xgenomics.com/s/article/35468186410253-How-do-you-integrate-multiple-samples-for-Xenium-analysis
+* Normalize first at slide level
+* Integration only if batch effects
+
+SO we should redo the steps before splitting the slides to normalize first each slide separately -- takes a long time, run overnight
+
+Next steps 
+
+* Cluster with high, med, low resolution (start with low)
+* FindAllMarkers by cluster
+* Annotate cell clusters
+    * Jenny sent us a list of top 10 genes for a variety of cell types 
+    * These genes were included in our panel
+    * They should help us annotate the cell types
+* Compare cell clusters across tissue types
+* Write functions for each step to repeat them across the three tissue types
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # 2026-11-30 
 
 Claire is presenting about Xenium analysis at lab meeting tomorrow and we looked over her slides. 

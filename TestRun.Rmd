@@ -1,0 +1,590 @@
+---
+title: "Cytobrush Rhapsody"
+output: html_document
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+library(Seurat)
+library(tidyverse)
+library(AzimuthAPI) # need to install via github with devtools or remotes
+# needs to be set for large dataset analysis
+options(future.globals.maxSize = 5e9)
+
+d <- read_rds("data_testrun/TestRun_Seurat.rds")
+
+d <- subset(d, !Sample_Name %in% c("Undetermined", "Multiplet"))
+
+Idents(d) <- "Sample_Name"
+```
+
+
+```{r}
+# THIS CHUNK CHECKS THE QC METRICS AND FILTERS OUT LOW QUALITY CELLS
+
+# check QC metrics
+
+# The [[ operator can add columns to object metadata. This is a great place to stash QC stats
+d[["percent.mt"]] <- PercentageFeatureSet(d, pattern = "^MT-")
+
+# Visualize QC metrics as a violin plot
+# have some cells with  really high transcript counts, most cells have info about ~2k genes, a few cells have a higher percentage of mt transcripts
+
+VlnPlot(d, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3, pt.size = 0, group.by = "Sample_Name")
+
+p1 <- FeatureScatter(d, feature1 = "nFeature_RNA", feature2 = "percent.mt") +
+    geom_hline(yintercept = 2) +
+    geom_hline(yintercept = 25) + 
+    geom_vline(xintercept = 1E4)
+
+p2 <- FeatureScatter(d, feature1 = "nCount_RNA", feature2 = "nFeature_RNA", log = TRUE) 
+
+p1 + p2
+ggsave("images/testrun/prefilter_quality_metrics.png", width = 8, height = 4, dpi = 300)
+
+d_subset <- subset(d, 
+    subset = percent.mt < 25 & percent.mt > 2 & nFeature_RNA < 1E4)
+
+FeatureScatter(d_subset, feature1 = "nFeature_RNA", feature2 = "percent.mt") + 
+    FeatureScatter(d_subset, feature1 = "nCount_RNA", feature2 = "nFeature_RNA", log = TRUE)
+ggsave("images/testrun/postfilter_quality_metrics.png", width = 8, height = 4, dpi = 300)
+
+#check violins again after subsetting
+VlnPlot(d_subset, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3, pt.size = 0)
+
+#comparing our original and subset objects, we've removed about 6K cells
+d_subset
+d
+
+d_subset@meta.data |> 
+    summarise(mean(nFeature_RNA), mean(nCount_RNA), mean(percent.mt))
+
+d_high_mt <- subset(d, 
+    subset = percent.mt >= 25)
+
+```
+
+## Cell numbers
+
+```{r}
+
+input <- tibble(Sample_Name = c("DT", "PBMC", "VT"), 
+    LoadedTotal = c(4E4, 4E4, 2E4), 
+    Viability = c(0.86, 0.99, 0.43)) |> 
+    mutate(LoadedViable = LoadedTotal * Viability)
+
+putative <- d@meta.data |>
+    group_by(Sample_Name) |>
+    summarise(Putative = n()) |>
+    ungroup()
+
+recovery <- d_subset@meta.data |>
+    group_by(Sample_Name) |>
+    summarise(Recovered = n()) |>
+    ungroup() |>
+    left_join(putative, by = "Sample_Name") |> 
+    left_join(input, by = "Sample_Name") |> 
+    select(-Viability) |> 
+    pivot_longer(-Sample_Name, names_to = "Category", values_to = "Number") 
+
+recovery |>
+    ggplot(aes(x = Sample_Name, y = Number, fill = Category)) +
+    geom_col(position = "dodge") +
+    ylab("Number of cells")
+ ggsave("images/testrun/cell_input_vs_recovery.png", width = 4, height = 4, dpi = 300)
+ 
+ recovery |> 
+     pivot_wider(names_from = "Category", values_from = "Number") |> 
+     mutate(Pct = Recovered/LoadedViable)
+```
+
+```{r}
+# THIS CHUNK DOES PRE-PROCESSING
+d_processed <- d_subset |> 
+    subset(subset = !Sample_Name %in% c("Multiplet", "Undetermined")) |> 
+    NormalizeData() |> 
+    FindVariableFeatures() |> 
+    ScaleData() |> 
+    RunPCA() |> 
+    FindNeighbors(dims = 1:30, reduction = "pca") |> 
+    FindClusters() |> 
+    RunUMAP(dims = 1:30, reduction = "pca") 
+
+d_processed <- d_processed |> 
+    AzimuthAPI::CloudAzimuth(assay = "RNA")
+```
+
+```{r}
+# THIS CHUNK PLOTS UMAPS COLORED BY VARIOUS CO-VARIATES
+
+d_processed$azimuth_broad_updated <- d_processed@meta.data |> 
+    mutate(x = ifelse(azimuth_broad %in% c("False", 'Glial cell', "Unassigned"), "Unknown", azimuth_broad)) |> 
+    pull(x)
+
+DimPlot(d_processed, label = F, 
+    label.size = 3, reduction = "umap", 
+    split.by = "Sample_Name", group.by = "azimuth_broad_updated", ncol = 2) + 
+    scale_color_brewer(type = "qualitative", palette = "Set1")
+ ggsave("images/testrun/cell_types_broad.png", width = 7, height = 5, dpi = 300) 
+
+ d_processed@meta.data |> 
+     ggplot(aes(x = Sample_Name, fill = azimuth_broad_updated)) + geom_bar(position = "fill") + 
+    scale_fill_brewer(type = "qualitative", palette = "Set1", guide = "none") + 
+     xlab(NULL) 
+  ggsave("images/testrun/cell_types_broad_stacked.png", width = 3, height = 3, dpi = 300) 
+ 
+d_immune <- d_processed |> subset(subset = azimuth_broad == "Immune cell") 
+d_immune$azimuth_medium_updated <- d_immune@meta.data |> 
+    group_by(azimuth_medium) |> 
+    mutate(n = n()) |> 
+    mutate(x = ifelse(n < 10, "xOther", azimuth_medium)) |> 
+    pull(x)
+
+DimPlot(d_immune, 
+    label = FALSE, 
+    label.size = 3, reduction = "umap", 
+    split.by = "Sample_Name", group.by = "azimuth_medium_updated", ncol = 2) + 
+    scale_color_brewer(type = "qualitative", palette = "Set1")
+ ggsave("images/testrun/cell_types_immune.png", width = 7, height = 5, dpi = 300) 
+ 
+ d_immune@meta.data |> 
+     ggplot(aes(x = Sample_Name, fill = azimuth_medium_updated)) + geom_bar(position = "fill") + 
+    scale_fill_brewer(type = "qualitative", palette = "Set1", guide = "none") + 
+     xlab(NULL) 
+  ggsave("images/testrun/cell_types_immune_stacked.png", width = 3, height = 3, dpi = 300) 
+ 
+d_t <- d_processed |> 
+    subset(subset = azimuth_medium %in% c("T cell", "Cycling T/NK cell")) |> 
+    # several populations have only a single cell each
+    subset(subset = !azimuth_fine %in% c("INF-activated T cell", "Memory T cell", "Naive T cell"))
+
+DimPlot(d_t, 
+    label = FALSE, 
+    label.size = 3, reduction = "umap", 
+    split.by = "Sample_Name", group.by = "azimuth_fine", ncol = 2) 
+ ggsave("images/testrun/cell_types_t.png", width = 7, height = 5, dpi = 300) 
+ 
+  d_t@meta.data |> 
+     ggplot(aes(x = Sample_Name, fill = azimuth_fine)) + geom_bar(position = "fill") + 
+     xlab(NULL) +guides(fill = "none")
+  ggsave("images/testrun/cell_types_t_stacked.png", width = 3, height = 3, dpi = 300) 
+ 
+ 
+ FeaturePlot(d_t, features = c("ITGA1", "ITGAE", "CD69"))
+ ggsave("images/testrun/cell_types_residency.png", width = 7, height = 5, dpi = 300) 
+
+```
+
+## UMAPS of the high MT cells
+
+```{r}
+# THIS CHUNK DOES PRE-PROCESSING OF THE MITOCHONDRIAL HIGH CELLS
+d_high_mtprocessed <- d_high_mt |> 
+    subset(subset = !Sample_Name %in% c("Multiplet", "Undetermined")) |> 
+    NormalizeData() |> 
+    FindVariableFeatures() |> 
+    ScaleData() |> 
+    RunPCA() |> 
+    FindNeighbors(dims = 1:30, reduction = "pca") |> 
+    FindClusters() |> 
+    RunUMAP(dims = 1:30, reduction = "pca") 
+
+d_high_mtprocessed <- d_high_mtprocessed |> 
+    AzimuthAPI::CloudAzimuth(assay = "RNA")
+
+DimPlot(d_high_mtprocessed, label = F, 
+    label.size = 3, reduction = "umap", 
+    split.by = "Sample_Name", group.by = "azimuth_broad", ncol = 2) + 
+    scale_color_brewer(type = "qualitative", palette = "Set1")
+ ggsave("images/testrun/cell_types_high_mt_broad.png", width = 7, height = 5, dpi = 300) 
+
+d_high_mtprocessed@meta.data |> 
+     ggplot(aes(x = Sample_Name, fill = azimuth_broad)) + geom_bar(position = "fill") + 
+    scale_fill_brewer(type = "qualitative", palette = "Set1", guide = "none") + 
+     xlab(NULL) 
+
+DimPlot(d_high_mtprocessed |> subset(subset = azimuth_broad == "Epithelial cell"), label = F, 
+    label.size = 3, reduction = "umap", 
+    split.by = "Sample_Name", group.by = "azimuth_label", ncol = 2) + 
+    scale_color_brewer(type = "qualitative", palette = "Set1")
+ ggsave("images/testrun/cell_types_high_mt_epithelial.png", width = 7, height = 5, dpi = 300) 
+```
+
+
+
+
+## Cluster annotation
+
+```{r}
+# THIS CHUNK USES AZIMUTH CELL ANNOTATION
+
+#how many occurrences of each label are there
+d_processed@meta.data %>% count(azimuth_medium) %>% arrange(desc(n))
+
+DimPlot(d_processed, group.by = "seurat_clusters", label.size = 4, label = T, reduction = "umap",
+    repel = TRUE)
+
+DimPlot(d_processed, group.by = "azimuth_broad", label.size = 4, label = T, reduction = "umap",
+    repel = TRUE) 
+
+DimPlot(d_processed, group.by = "azimuth_medium", label.size = 4, label = T, reduction = "umap",
+    repel = TRUE) 
+
+DimPlot(d_processed, group.by = "azimuth_label", label.size = 4, label = T, reduction = "umap",
+    repel = TRUE) + NoLegend() 
+
+d_processed@meta.data %>% ggplot(aes(x = azimuth_medium, fill = factor(seurat_clusters))) + geom_bar() + coord_flip()
+
+d_processed@meta.data %>% ggplot(aes(x = seurat_clusters, fill = factor(azimuth_medium))) + geom_bar() + coord_flip()
+
+```
+
+```{r}
+# THIS CHUNK IDENTIFIES THE MARKERS ASSOCIATED WITH EACH CLUSTER
+
+Idents(d_processed) <- "seurat_clusters"
+all_markers <- FindAllMarkers(d_processed, only.pos = TRUE)
+
+# 12 = B cells = CD19
+# 15 = cycling = MKI67
+# 14 = epithelial cells = KRT80
+# 3, 7, 11, 13 = T cells = "CD3D", "CD4", "CD8A"
+# 2, 4, 5, 9 = monocytes IL1B, MMP9
+# 0, 1, 6, 8, 10 = macrophage markers = SIGLEC1
+
+monocyte_markers <- FindMarkers(d_processed, ident.1 = c(2, 4, 5, 9))
+
+macrophage_markers <- FindMarkers(d_processed, ident.1 = c(0, 1, 6, 8, 10))
+
+myeloid_markers <- FindMarkers(d_processed, ident.1 = c(0, 1, 2, 4, 5, 6, 8, 9, 10))
+
+DotPlot(d_processed, features = c("CD3D", "CD4", "CD8A", "CD14", "CD68", 
+    "IL1B", "MMP9",  "SIGLEC1", "KRT80", "MKI67", "CD19", "FCER1G"))
+
+# are any clusters obviously junk? 
+FeaturePlot(d_processed, features = c("nCount_RNA", "nFeature_RNA", "percent.mt"))
+
+```
+
+## Add our own annotations based on azimuth and our brains
+
+```{r}
+# THIS CHUNK MAPS EACH CELL CLUSTER TO AN ANNOTATION BASED ON AZIMUTH AND OUR
+# OBSERVATIONS
+
+# describe each cluster with the most likely azimuth name
+cell_annotations <- d_processed@meta.data |> 
+    rownames_to_column() |> 
+    # simplify T cell labels to CD4 or CD8 (dropping memory labels)
+    mutate(our_annotation = case_when(
+        seurat_clusters == 12 ~ "B cell",
+        seurat_clusters == 15 ~ "Cycling cell",
+        seurat_clusters == 14 ~ "Epithelial cell",
+        seurat_clusters %in% c(3, 7, 11, 13) ~ "T cell",
+        seurat_clusters %in% c(0, 1, 6, 8, 10) ~ "Macrophage",
+        seurat_clusters %in% c(2, 4, 5, 9) ~ "Monocyte"
+    )) |> 
+    select(rowname, seurat_clusters, our_annotation)
+
+rownames(cell_annotations) <- cell_annotations$rowname
+cell_annotations <- select(cell_annotations, -rowname)
+
+# add our_annotations into the metadata for d_processed 
+d_processed <- AddMetaData(d_processed, cell_annotations)
+
+# make the default Ident be "our_annotation"
+# otherwise it gives a bunch of problems
+Idents(d_processed) <- "our_annotation"
+```
+
+## Plot d_processed data vs d_processed and new annotations
+
+```{r}
+# THIS CHUNK CREATES PLOTS COMPARING THE d_processed WITH THE FULL DATA AND THE 
+# NEW ANNOTATIONS
+
+p1 <- DimPlot(d_processed, label = T, label.size = 3, reduction = 'umap', group.by = 'seurat_clusters') + NoLegend()
+p2 <- DimPlot(d_processed, label = T, label.size = 3, reduction = 'umap', group.by = 'our_annotation') + NoLegend()
+p1 + p2
+ggsave("images/d/umap_annotated.png", width = 8, height = 4, dpi = 300)
+
+DotPlot(d_processed, features = c("CD3D", "CD14", "CD68", 
+    "IL1B", "MMP9",  "SIGLEC1", "KRT80", "MKI67", "CD19"))
+ggsave("images/d/dot_plot_annotated.png", width = 10, height = 4, dpi = 300)
+```
+
+## Cell numbers
+
+```{r}
+d_processed@meta.data |> 
+    group_by(Phase, Lane, our_annotation) |> 
+    count() |> 
+    ggplot(aes(x = Phase, y = n, fill = our_annotation)) + 
+    geom_col() + facet_wrap(~Lane, ncol = 4)
+
+d_processed@meta.data |> 
+    group_by(Phase, Ptid, our_annotation) |> 
+    count() |> 
+    ggplot(aes(x = Phase, y = n, fill = our_annotation)) + 
+    geom_col() + facet_wrap(~Ptid, ncol = 4) + 
+    ylab("Cell numbers (linear)")
+ggsave("images/d/cell_types_by_ptid.png", width = 7, height = 5, dpi = 300)
+
+
+d_processed@meta.data |> 
+    group_by(Ptid, Phase, our_annotation) |> 
+    count() |> 
+    ggplot(aes(x = Phase, y = n, color = Ptid)) + 
+    geom_line(aes(group = Ptid)) + 
+    geom_point() + 
+    scale_y_log10() + 
+    facet_wrap(~our_annotation) + 
+    ylab("Cell numbers (log10)")
+
+ggsave("images/d/cell_numbers_by_ptid.png", width = 6, height = 5, dpi = 300)
+```
+
+
+## Differential expression
+
+| Function | sc or bulk | Test | Pairing | Latent var | File name |
+|----|----|----|----|----|----|
+| do_de_test | single-cell | MAST | paired | Ptid | de_genes |
+| do_de_test_mast_unpaired | single-cell | MAST | unpaired | None | mast_unpaired_de_genes |
+| do_de_test_mast_unpaired_latent_nCount | single-cell | MAST | unpaired | nCount_RNA | mast_unpaired_latent_nCount_de_genes |
+| do_de_test_pseudobulked | pseudobulk | DESeq2 | unpaired | None | pseudobulked_de_genes |
+
+```{r}
+# THIS CHUNK CALCULATES DE GENES BY CYCLE PHASE
+
+# function to test for differentially expressed genes by phase within specified
+# cell population, adjusting for ptid 
+do_de_test <- function(data, annotation) {
+    print(paste("running", annotation))
+    # subset the seurat object to cells of interest
+    subsetted <- subset(data, subset = our_annotation == annotation) 
+    
+    # specify comparison between phases
+    Idents(subsetted) <- "Phase"
+    
+    de_results <- FindMarkers(subsetted, 
+        ident.1 = "F",
+        ident.2 = "L",
+        test.use = "MAST", 
+        # accounts for pairing between samples
+        latent.var = "Ptid") |> 
+        # store gene names in a column
+        rownames_to_column("gene") |> 
+        # record cell population
+        mutate(our_annotation = annotation) 
+    
+    # save a file with the results 
+    #write_csv(de_results, paste0("results/", annotation, "_de_genes.csv"))
+    print(de_results[1:5, ] |> as_tibble())
+    
+    # return the results
+    de_results
+}
+
+# function to test for differentially expressed genes by phase within specified
+# cell population, adjusting for ptid 
+do_de_test_pseudobulked <- function(data, annotation) {
+    print(paste("running", annotation))
+    # subset the seurat object to cells of interest
+    subsetted <- subset(data, subset = our_annotation == annotation) |> 
+        AggregateExpression(return.seurat = TRUE, group.by = c("Ptid", "Phase"))
+    
+    # specify comparison between phases
+    Idents(subsetted) <- "Phase"
+    
+    de_results <- FindMarkers(subsetted, 
+        ident.1 = "F",
+        ident.2 = "L",
+        test.use = "DESeq2") |> 
+        # store gene names in a column
+        rownames_to_column("gene") |> 
+        # record cell population
+        mutate(our_annotation = annotation) 
+    
+    # save a file with the results 
+    #write_csv(de_results, paste0("results/", annotation, "_pseudobulked_de_genes.csv"))
+    
+    print(de_results[1:5, ] |> as_tibble())
+    
+    # return the results
+    de_results
+}
+
+# get names of each population in reverse order of population size
+# so it runs the smallest populations first
+populations <- d_processed@meta.data |> group_by(our_annotation) |> count() |> 
+    arrange(n) |> pull(our_annotation)
+
+DefaultAssay(d_processed) <- "RNA"
+# run DE tests for every cell population PSEUDOBULKED
+de_genes_by_phase_pseudobulked <- map(populations, function(popn) do_de_test_pseudobulked(d_processed, popn)) |> 
+    bind_rows()
+
+# run DE tests for every cell population MAST LATENT VAR
+de_genes_by_phase <- map(populations, function(popn) do_de_test(d_processed, popn)) |> 
+    bind_rows()
+
+write_csv(de_genes_by_phase, file = "data_cytobrushes/de_genes_by_phase.csv")
+
+VlnPlot(d_processed |> subset(our_annotation == "Monocyte"), "DGKI", 
+    group.by = "Ptid", split.by = "Phase")
+
+VlnPlot(d_processed |> subset(our_annotation == "Macrophage"), "DGKI", 
+    group.by = "Ptid", split.by = "Phase")
+
+VlnPlot(d_processed |> subset(our_annotation %in% c("Monocyte", "Macrophage")), "DGKI", 
+    group.by = "Ptid", split.by = "Phase")
+
+VlnPlot(d_processed, "DGKI", 
+    group.by = "our_annotation", split.by = "Phase")
+
+
+VlnPlot(d_processed |> subset(our_annotation == "Monocyte"), "GEMIN6", 
+    group.by = "Ptid", split.by = "Phase")
+```
+
+## T cells
+
+```{r}
+t_cells <- d_processed |> 
+    subset(cells = our_annotation == "T cell") |> 
+    NormalizeData() |> 
+    FindVariableFeatures() |> 
+    ScaleData() |> 
+    RunPCA() |> 
+    FindNeighbors(dims = 1:30, reduction = "pca") |> 
+    FindClusters() |> 
+    RunUMAP(dims = 1:30, reduction = "pca") |> 
+    AzimuthAPI::CloudAzimuth(assay = "RNA")
+
+DimPlot(t_cells, label = T, label.size = 3, reduction = "umap", group.by = "Phase")
+
+DimPlot(t_cells, label = T, label.size = 3, reduction = "umap", group.by = "Ptid")
+
+DimPlot(t_cells, label = T, label.size = 3, reduction = "umap", group.by = "Lane")
+
+DimPlot(t_cells, label = T, label.size = 3, reduction = "umap", group.by = "azimuth_label")
+
+t_cells@meta.data |> 
+    group_by(azimuth_label) |> 
+    count() |> 
+    arrange(desc(n))
+```
+
+## myeloid
+
+```{r}
+myeloid <- d_processed |> 
+    subset(subset = our_annotation %in% c("Macrophage", "Monocyte")) |> 
+    NormalizeData() |> 
+    FindVariableFeatures() |> 
+    ScaleData() |> 
+    RunPCA() |> 
+    FindNeighbors(dims = 1:30, reduction = "pca") |> 
+    FindClusters() |> 
+    RunUMAP(dims = 1:30, reduction = "pca") |> 
+    AzimuthAPI::CloudAzimuth(assay = "RNA")
+
+DimPlot(myeloid, label = T, label.size = 3, reduction = "umap", group.by = "Phase")
+
+DimPlot(myeloid, label = T, label.size = 3, reduction = "umap", group.by = "Ptid")
+
+DimPlot(myeloid, label = T, label.size = 3, reduction = "umap", group.by = "Lane")
+
+DimPlot(myeloid, label = T, label.size = 3, reduction = "umap", group.by = "azimuth_label")
+
+myeloid@meta.data |> 
+    group_by(azimuth_label) |> 
+    count() |> 
+    arrange(desc(n))
+
+VlnPlot(myeloid, "CD14")
+# cd127
+FeaturePlot(myeloid, "IL7R")
+# ccr7
+FeaturePlot(myeloid, "CCR7")
+VlnPlot(myeloid, "CCR7", group.by = "azimuth_label")
+
+# what FC receptors?
+VlnPlot(myeloid, c("FCAMR", "FCAR", "FCER1A", "FCER1G", "FCER2", "FCF1", "FCGBP", 
+"FCGR1A", "FCGR1BP--chr1:121042602(+)", "FCGR2A", "FCGR2B", "FCGR2C", 
+"FCGR3A", "FCGR3B", "FCGRT", "FCHO1", "FCHO2", "FCHO2-DT", "FCHSD1", 
+"FCHSD2", "FCMR", "FCN1", "FCN2", "FCN3", "FCRL1", "FCRL2", "FCRL3", 
+"FCRL4", "FCRL5", "FCRL6", "FCRLA", "FCRLB", "FCSK"), ncol = 9)
+
+FeatureScatter(myeloid, "CD14", "FCGR3A", split.by = "azimuth_label", ncol = 5)
+```
+
+## Ambient RNA
+
+```{r}
+read_unfiltered <- function(d) {
+    path <- paste0("data_cytobrushes/unfiltered/", d, "/")
+    matrix_file   <- paste0(path, "matrix.mtx.gz")
+    cells_file    <- paste0(path, "barcodes.tsv.gz")
+    features_file <- paste0(path, "features.tsv.gz")
+    
+    counts <- ReadMtx(
+          mtx = matrix_file, 
+          cells = cells_file, 
+          features = features_file,
+          cell.column = 1,
+          feature.column = 2)  
+
+    seurat_obj <- CreateSeuratObject(counts = counts, project = "Cytobrushes")
+    seurat_obj$Lane <- d
+    
+    seurat_obj
+}
+
+d_lane1_unfiltered <- read_unfiltered("d1")
+#d_lane2_unfiltered <- read_unfiltered("d2")
+
+#d_unfiltered <- merge(d_lane1_unfiltered, d_lane2_unfiltered)
+
+library(SoupX)
+
+d_lane1_filtered_processed <- d_processed |> 
+    subset(subset = Lane == "Lane 1") |> 
+    # SoupX requires same genes
+    subset(features = rownames(d_lane1_unfiltered))
+
+d_lane1_unfiltered_genesfiltered <- d_lane1_unfiltered |> 
+    subset(features = rownames(d_lane1_filtered_processed))
+
+sc <- SoupChannel(
+    # table of droplets = all possible droplets
+    GetAssayData(d_lane1_unfiltered_genesfiltered, assay = "RNA", layer = "counts"), 
+    # table of counts = cells
+    GetAssayData(d_lane1_filtered_processed, assay = "RNA", layer = "counts"))
+
+# add cluster information to soup obj
+sc <- setClusters(sc, d_lane1_filtered_processed$seurat_clusters)
+
+# add umap to soup obj
+sc <- setDR(sc, Embeddings(d_lane1_filtered_processed, reduction = "umap"))
+
+x <- autoEstCont(sc)
+# genes most abundant in soup
+# commonly just very abundantly expressed genes
+x$soupProfile |> arrange(desc(counts)) |> head()
+# 
+plotMarkerDistribution(x)
+
+x2 <- adjustCounts(x)
+
+
+cntSoggy = rowSums(sc$toc > 0)
+cntStrained = rowSums(x2 > 0)
+mostZeroed = tail(sort((cntSoggy - cntStrained)/cntSoggy), n = 10)
+mostZeroed
+
+tail(sort(rowSums(sc$toc > x2)/rowSums(sc$toc > 0)), n = 20)
+```
