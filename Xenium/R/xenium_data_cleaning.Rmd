@@ -8,7 +8,7 @@ library(Seurat)
 library(ggplot2)
 library(here)
 library(tidyverse)
-
+library(patchwork)
 options(future.globals.maxSize = 50 * 1024^3)
 ```
 
@@ -143,46 +143,51 @@ blocks_with_cellIDs<-list.files("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium
 # #read them in as a list
 blocks_with_cellIDs <- lapply(blocks_with_cellIDs, read_rds)
 
-normalized_blocks_with_cellIDs <- lapply(blocks_with_cellIDs, SCTransform)
+# Now do the normalization on each block, lapplying SCTransform over the list of blocks with cell ids
+normalized_blocks_with_cellIDs <- lapply(blocks_with_cellIDs, SCTransform, assay = "Xenium")
 
+# define new file path for the normalized data to live in
 path <- "/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/"
+
+# define names and suffix for each normalized block
 names <- paste0(path, "Block", LETTERS[1:6], "_normalized.rds")
 
 # write out normalized blocks
 map2(normalized_blocks_with_cellIDs, names, write_rds)
 
 ```
-
-
-## Split the seurat objects by tissue type
+# QC normalized blocks
 
 ```{r}
 
-# # get the seurat obj .rds that we made before with the cellids
-# 
-# 
-#get a list of those rds files
-normalized_blocks_to_split <- list.files("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds", pattern = "normalized", recursive =  TRUE, full.names = TRUE)
+#combine normalized blocks into a single seurat object
 
-#read them in as a list
-normalized_blocks_to_split<-lapply(normalized_blocks_to_split, read_rds)
+all_norm_blocks_files <-list.files(paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/"), pattern = "normalized", full.names = TRUE)
 
+#read in a list of hte normalized RDS file
+all_norm_blocks_list<- lapply(all_norm_blocks_files, read_rds)
 
+#give names to that list, extracted from the file names
+names(all_norm_blocks_list) <-as.list(str_extract(all_norm_blocks_files, pattern = "Block[A-F]"))
+
+```
+## Split the seurat objects by tissue type
+```{r}
 # Function to subset our blocks with cellIDs by tissue
 
 SubsetByTissue<-function(seurat_obj){
    SplitObject(seurat_obj, split.by = "tissue")
 }
 
-#now we have a list of lists omg! There is a list of seurat objects where the elemnts are the blocks and in each of those is a list of sub-objects divided by tissue. So block A has a list of obj called vag, rect and skin each of which are seurat objects themselves.
-block_tissue_list<-lapply(normalized_blocks_to_split, SubsetByTissue)
+#now we have a list of lists omg! There is a list of seurat objects where the elements are the blocks and in each of those is a list of sub-objects divided by tissue. So block A has a list of obj called vag, rect and skin each of which are seurat objects themselves.
+all_norm_blocks_list<-lapply(all_norm_blocks_list, SubsetByTissue)
 
 #using map like this means "go into my list called block_tissue_list" and get the element out called skin
-skin<-map(block_tissue_list, "skin")
+skin<-map(all_norm_blocks_list, "skin")
 
-vag<-map(block_tissue_list, "vag")
+vag<-map(all_norm_blocks_list, "vag")
 
-rect<-map(block_tissue_list, "rect")
+rect<-map(all_norm_blocks_list, "rect")
 
 #now we have 3 lists: skin, vag and rect and each of those has a list of 6 seurat objects originating from the 6 blocks.
 
@@ -196,7 +201,7 @@ skin<-merge(
     add.cell.ids = paste0("block", LETTERS[1:6])
 )
 
-write_rds(skin, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "all_skin_object.rds"))
+write_rds(skin, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "block_norm_all_skin_object.rds"))
 
 
 vag<-merge(
@@ -205,7 +210,7 @@ vag<-merge(
     add.cell.ids = paste0("block", LETTERS[1:6])
 )
 
-write_rds(vag, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "all_vag_object.rds"))
+write_rds(vag, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "block_norm_all_vag_object.rds"))
 
 
 
@@ -215,7 +220,41 @@ rect<-merge(
     add.cell.ids = paste0("block", LETTERS[1:6])
 )
 
-write_rds(rect, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "all_rect_object.rds"))
+write_rds(rect, paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", "block_norm_all_rect_object.rds"))
+
+
+
+```
+# Below here is figuring out how to make nice qc plots of NORMALIZED (by block) data. We want nfeature and ncount with all violins from the same tissue but different blocks together in one panel
+
+```{r}
+
+VlnPlot(vag, features = "nFeature_Xenium", pt.size = 0, group.by = "block")
+
+plot_normalized_blocks <-function(block){
+
+normalized_block<-read_rds(paste0("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/", block, "_normalized.rds"))
+
+nFeature<-VlnPlot(normalized_block, features = c("nFeature_Xenium"), pt.size = 0, group.by = "tissue")
+
+nCount<-VlnPlot(normalized_block, features = c("nCount_Xenium"), pt.size = 0, group.by = "tissue")
+
+
+final_plt<-nFeature + nCount
+
+ggsave(here("Xenium", "plots", paste0("normalized_", block, "_vln_nfeature_ncount.png")))
+
+}
+
+
+
+blocks_list<-list("BlockA", "BlockB", "BlockC", "BlockD", "BlockE", "BlockF")
+
+lapply(blocks_list, plot_normalized_blocks)
+
+```
+
+
 
 
 # Read in the results of what we did above that was saved as rds objects
@@ -238,21 +277,7 @@ ImageDimPlot(rect, fov = c("BlockA", "BlockB", "BlockC", "BlockD", "BlockE", "Bl
 
 ```
 
-```{r}
-#this is apparently an SCT object now and you can't do this plot for that.
-VariableFeaturePlot(rect)
-
-#I'm supposed to do SplitObject and then be able to show the variable features?
-test<-SplitObject(rect, split.by = "phase")
 
 
 
-rect <- RunPCA(rect, npcs = 30, features = rownames(rect))
-xenium.obj <- RunUMAP(xenium.obj, dims = 1:30)
-xenium.obj <- FindNeighbors(xenium.obj, reduction = "pca", dims = 1:30)
-xenium.obj <- FindClusters(xenium.obj, resolution = 0.3)
-
-```
-
-```
 
