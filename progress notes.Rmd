@@ -6,6 +6,22 @@ output: html_document
 ---
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
+# 2026-12-28
+
+Running SCTransform on all blocks (i.e. normalizing at slide level - following 10X recommendations)
+Surprisingly didn't take very long...?
+
+created a new folder (called "xenium_data_cleaning_script_output") in the progesterone_R01 folder in the Hladik drive and put the QC plots and a ppt inside
+
+Now making some QC violin plots (nFeature, nCount) for each block grouped by tissue 
+
+we put all the normalized objects (one for each block) into a list, then split each element of that list (each normalized object) by tissue
+
+then take the tissue element of each block element and put them together into one object.
+Now we have 3 objects - one for each tissue type - containing the data from all blocks
+
+saved these as "block_norm_TISSUE_object.rds" (where TISSUE is replaced by rect, vag, or skin)
+
 
 # 2026-12-08 
 
