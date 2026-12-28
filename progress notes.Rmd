@@ -6,6 +6,9 @@ output: html_document
 ---
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
+# 2026-12-22
+Claire might have messed something up with git... but it looks like we have the commit from 12/8 so maybe fine. 
+I forgot what we were trying to do, but it looks like we stopped BEFORE actually running the chunk at "Normalize the data for each block separately" because we don't have anything in our .rds directory with the _normalized suffix.  The .rds objects with "all_rect" or "rectB" in the name are from when Claire was prepping data for her lab meeting presentation. 
 
 # 2026-12-08 
 
@@ -37,21 +40,6 @@ Next steps
     * They should help us annotate the cell types
 * Compare cell clusters across tissue types
 * Write functions for each step to repeat them across the three tissue types
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # 2026-11-30 
