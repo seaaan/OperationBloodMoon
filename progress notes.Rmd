@@ -6,9 +6,22 @@ output: html_document
 ---
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
-# 2026-12-22
-Claire might have messed something up with git... but it looks like we have the commit from 12/8 so maybe fine. 
-I forgot what we were trying to do, but it looks like we stopped BEFORE actually running the chunk at "Normalize the data for each block separately" because we don't have anything in our .rds directory with the _normalized suffix.  The .rds objects with "all_rect" or "rectB" in the name are from when Claire was prepping data for her lab meeting presentation. 
+# 2026-12-28
+
+Running SCTransform on all blocks (i.e. normalizing at slide level - following 10X recommendations)
+Surprisingly didn't take very long...?
+
+created a new folder (called "xenium_data_cleaning_script_output") in the progesterone_R01 folder in the Hladik drive and put the QC plots and a ppt inside
+
+Now making some QC violin plots (nFeature, nCount) for each block grouped by tissue 
+
+we put all the normalized objects (one for each block) into a list, then split each element of that list (each normalized object) by tissue
+
+then take the tissue element of each block element and put them together into one object.
+Now we have 3 objects - one for each tissue type - containing the data from all blocks
+
+saved these as "block_norm_TISSUE_object.rds" (where TISSUE is replaced by rect, vag, or skin)
+
 
 # 2026-12-08 
 
@@ -40,6 +53,21 @@ Next steps
     * They should help us annotate the cell types
 * Compare cell clusters across tissue types
 * Write functions for each step to repeat them across the three tissue types
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # 2026-11-30 
