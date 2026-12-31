@@ -6,6 +6,15 @@ output: html_document
 ---
 
 This is in REVERSE CHRONOLOGICAL order because Claire likes it that way
+
+#2026-12-30 CL only
+In the data cleaning script I read in the normalized and merged objects (one each for V, S and R) and made nFeature and nCount plots.
+
+Then I made a new .qmd script to use for prelim data for the immune maturation grant called "xenium_CL_for_grant.qmd"
+
+I did findneighbors and clusters and made a umap and FeaturePlot with IL18 and TGFB1 but stopped before repeating the clustering at different resolutions. The default way gave me 49 (!) clusters. That is resolution = 0.8
+
+
 # 2026-12-28
 
 Running SCTransform on all blocks (i.e. normalizing at slide level - following 10X recommendations)

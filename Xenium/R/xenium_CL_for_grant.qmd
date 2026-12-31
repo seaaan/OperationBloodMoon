@@ -1,0 +1,204 @@
+---
+title: "CL prelim data for grant"
+output: html_document
+date: "2026-12-30"
+---
+
+```{r}
+library(Seurat)
+library(ggplot2)
+library(here)
+library(tidyverse)
+library(patchwork)
+options(future.globals.maxSize = 50 * 1024^3)
+```
+
+
+```{r}
+
+# Read in the results normalizing each block and then merging all the (normalized) vag, rect and skin into 3 separate objects
+
+vag<-read_rds("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/block_norm_all_vag_object.rds")
+
+
+rect<-read_rds("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/block_norm_all_rect_object.rds")
+
+
+skin<-read_rds("/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/block_norm_all_rect_object.rds")
+```
+
+
+
+
+
+```{r}
+#| label:  image_dim_plot1
+
+# I want an image dim plot of blockC with JUST the vag tissue showing, not the other tissue. There is some bug in ImageDimPlot that makes this not happen by default.
+
+#First we make an imageDimPlot setting the axes= TRUE so I'll know where to specify the crop
+
+
+ImageDimPlot(vag, fov = "BlockC", molecules = c("IL18", "TGFB1"),  group.by = NA, mols.cols = c("orange", "purple"), axes= TRUE)
+
+
+#Now I choose my crop coordinates and tell it to crop the image at that location
+cropped.coords <- Crop(vag[["BlockC"]], x =c(12000, 16000) , y = c(10, 8500), coords = "plot")
+
+#now I assign those cropped coords to an FOV called zoom1 in my vag object
+
+# Warning: Key ‘blockc_’ taken, using ‘zoom1_’ instead
+# ^ this means that it can't overwrite our original "key" of blockC, it is assigning a new one. For some reason the key converts the name of your FOV to all lower and with _ at the end
+
+vag[["zoom1"]] <- cropped.coords
+
+#now I do this incantation to make cell boundaries show up in my cropped area
+
+# visualize cropped area with cell segmentations & selected molecules
+DefaultBoundary(vag[["zoom1"]]) <- "segmentation"
+
+
+
+ImageDimPlot(vag, fov = "zoom1", axes = TRUE, border.color = "white", border.size = 0.1,
+    coord.fixed = FALSE, molecules = c("IL18", "TGFB1"), nmols = 10000, mols.cols = c("orange", "purple"))
+```
+
+```{r}
+
+#| label:  image_dim_plot1
+
+# Choose another set of cropped coords
+cropped.coords2 <- Crop(vag[["BlockC"]], x =c(15000, 16000) , y = c(5000, 6000), coords = "plot")
+
+
+
+#now I assign those cropped coords to an FOV called zoom1 in my vag object
+
+# Warning: Key ‘blockc_’ taken, using ‘zoom1_’ instead
+# ^ this means that it can't overwrite our original "key" of blockC, it is assigning a new one. For some reason the key converts the name of your FOV to all lower and with _ at the end
+
+vag[["zoom2"]] <- cropped.coords2
+
+# visualize cropped area with cell segmentations & selected molecules
+DefaultBoundary(vag[["zoom2"]]) <- "segmentation"
+
+
+
+ImageDimPlot(vag, fov = "zoom2",
+             axes = FALSE, border.color = "white",
+             border.size = 0.1,
+             group.by = NA,
+    coord.fixed = FALSE, molecules = c("IL18", "TGFB1"),
+    nmols = 10000,
+    mols.cols = c("orange", "purple"))
+
+```
+```{r}
+
+ImageDimPlot(vag, fov = "zoom2",
+             axes = FALSE, border.color = "gray",
+             border.size = 0.1,
+             group.by = NA,
+    coord.fixed = FALSE, molecules = c("IL18", "TGFB1"),
+    nmols = 10000,
+    mols.cols = c("orange", "purple"),
+    dark.background = FALSE)
+
+
+
+```
+
+```{r}
+#| label: image-feature-plot1
+
+ImageFeaturePlot(vag, fov = "BlockC", features = c("IL18", "TGFB1"), cols = c("white", "red"))
+ImageFeaturePlot(vag, fov = "zoom2", features = c("IL18", "TGFB1"), cols = c("white", "red"))
+
+```
+```{r}
+#| label: elbow-plots
+
+vag<-RunPCA(vag, npcs = 50, features = rownames(vag))
+
+saveRDS(vag, file = "/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/vag_post_SCT_PCA.rds")
+
+
+ElbowPlot(vag, ndims = 50, plot_type = "variance")
+
+
+ElbowPlot(vag, ndims = 50, plot_type = "cumulative_variance")+
+    scale_y_continuous(breaks = c(10, 20, 30, 40, 50, 60, 70, 80, 90, 100))+
+    scale_x_continuous(breaks = seq(from = 0, to = 50, by = 5))
+
+
+
+#ugh, I'll use 30?
+
+
+```
+
+```{r}
+
+
+#| label: find-neighbors
+
+
+Idents(vag)<-"phase"
+vag<-FindNeighbors(vag, dims = 1:30)
+
+# OPTIONAL RIGHT NOW:default is Louvain algo, This is OPTIONAL at this point, you don't need to find clusters to be able to get the UMAP embeddings and make the UMAP plot
+vag<-FindClusters(vag)
+
+#This takes information from the graph made in FindNeighbors and gets embeddings for each cell, coordinates of where they are in UMAP space, using the first 30 PCs
+vag<-RunUMAP(vag, reduction = "pca", dims = 1:30)
+
+Idents(vag)<-"phase"
+```
+
+```{r}
+#| label: single-color-umap
+
+#I want to make the UMAP with all cells one color, just to see the structure
+vag$plot_group <- "all_cells"
+DimPlot(vag, reduction = "umap", group.by = "plot_group",
+        cols = "grey")
+```
+
+
+```{r}
+
+#| label: feature-plot-1
+
+FeaturePlot(vag, features = c("IL18", "TGFB1"))
+```
+```{r}
+
+#| label: dot-plot-1
+
+DotPlot(vag, c( "IL18", "TGFB1"))
+```
+
+## STOPPED before this chunk when I was doing this on 12/30
+```{r}
+#| label: cluster-again
+
+# do the clustering again with different resolutions. I got 49 clusters when I did the default above
+vag<-FindClusters(vag, resolution = c(0.1, 0.25, .5, 1, 1.5, 2), algorithm = 1)
+
+saveRDS(vag, file = "/mmfs1/gscratch/iscrm/OperationBloodMoon/Xenium/data/rds/vag_post_clustering.rds")
+
+
+
+
+# Set the active identity 
+Idents(vag) <- 'SCT_snn_res.0.1'
+DimPlot(object = vag, reduction = "umap")
+
+Idents(vag) <- 'SCT_snn_res.2'
+DimPlot(object = vag, reduction = "umap")
+
+
+
+
+```
+
